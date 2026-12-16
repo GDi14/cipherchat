@@ -91,6 +91,9 @@ class CallViewModel(
             webRTCManager.startCall(remoteUserId)
             sendCallPushNotification()
             startTimeoutTimer()
+        } else {
+            _callSessionState.value = CallSessionState.Connecting
+            signalingClient.sendAcceptCall(remoteUserId)
         }
     }
 
@@ -177,13 +180,25 @@ class CallViewModel(
 
     private fun observeSignalingMessages() {
         viewModelScope.launch {
+            signalingClient.incomingAcceptances.collect { accept ->
+                Log.d("CallViewModel", "Callee accepted call signal received: ${accept.senderId}")
+                timeoutJob?.cancel()
+                _callSessionState.value = CallSessionState.Connecting
+                webRTCManager.startCall(remoteUserId)
+            }
+        }
+
+        viewModelScope.launch {
             signalingClient.incomingOffers.collect { offer ->
+                Log.d("CallViewModel", "Offer SDP received from caller: ${offer.senderId}")
+                _callSessionState.value = CallSessionState.Connecting
                 webRTCManager.handleOffer(offer.senderId, offer.sdp)
             }
         }
 
         viewModelScope.launch {
             signalingClient.incomingAnswers.collect { answer ->
+                Log.d("CallViewModel", "Answer SDP received from callee: ${answer.senderId}")
                 timeoutJob?.cancel()
                 _callSessionState.value = CallSessionState.Connecting
                 webRTCManager.handleAnswer(answer.sdp)
@@ -213,6 +228,10 @@ class CallViewModel(
                 endCall("Ended")
             }
         }
+    }
+
+    fun initializeLocalMedia() {
+        webRTCManager.initializeLocalMedia()
     }
 
     fun getEglBaseContext(): EglBase.Context = webRTCManager.getEglBaseContext()
@@ -255,9 +274,10 @@ class CallViewModel(
                     val timeStr = if (mins > 0) "${mins}m ${secs}s" else "${secs}s"
                     "Video call · $timeStr"
                 }
-                reason == "No answer" -> "Missed video call"
-                reason == "Declined" -> "Call declined"
-                else -> "Video call ended"
+                reason == "No answer" -> if (isCaller) "No answer" else "Missed video call"
+                reason == "Declined" -> if (isCaller) "Call declined" else "Declined video call"
+                callStartTimeMs > 0L -> "Video call started"
+                else -> "Video call"
             }
 
             val conv = database.conversationDao().getDirectConversation(remoteUserId)
@@ -278,16 +298,19 @@ class CallViewModel(
                 database.conversationDao().updateLastMessage(conversationId, statusText, System.currentTimeMillis())
             }
 
+            val actualSenderId = if (isCaller) myUserId else remoteUserId
+            val actualRecipientId = if (isCaller) remoteUserId else myUserId
+
             val messageEntity = MessageEntity(
                 id = UUID.randomUUID().toString(),
                 conversationId = conversationId,
-                senderId = myUserId,
-                recipientId = remoteUserId,
+                senderId = actualSenderId,
+                recipientId = actualRecipientId,
                 plaintextBody = "[Call] $statusText",
                 messageType = 3,
                 mediaType = "call",
                 mediaDuration = durationSec,
-                status = "sent",
+                status = if (isCaller) "sent" else "received",
                 timestamp = System.currentTimeMillis()
             )
             database.messageDao().insertOrUpdate(messageEntity)

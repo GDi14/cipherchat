@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.MainActivity
+import com.example.data.local.AppDatabase
+import com.example.data.local.ConversationEntity
+import com.example.data.local.MessageEntity
 import com.example.data.local.SecurePreferencesManager
 import com.example.data.remote.SupabaseClientProvider
 import com.example.ui.components.ExpressiveAvatar
@@ -35,6 +38,10 @@ import com.example.ui.theme.ExpressiveStarShape
 import com.example.ui.theme.GoogleSansFlexHeadline
 import com.example.ui.theme.MyApplicationTheme
 import com.example.webrtc.SupabaseSignalingClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 class IncomingCallActivity : ComponentActivity() {
 
@@ -69,6 +76,7 @@ class IncomingCallActivity : ComponentActivity() {
             signalingClient.connect()
             signalingClient.sendRejectCall(callerId)
             cancelNotification()
+            recordDeclinedCall(applicationContext, callerId, callerName)
             finish()
             return
         } else if (action == "ACTION_ACCEPT") {
@@ -107,11 +115,54 @@ class IncomingCallActivity : ComponentActivity() {
                             signalingClient.connect()
                             signalingClient.sendRejectCall(callerId)
                             cancelNotification()
+                            recordDeclinedCall(applicationContext, callerId, callerName)
                             finish()
                         }
                     )
                 }
             }
+        }
+    }
+
+    private fun recordDeclinedCall(context: Context, callerId: String, callerName: String) {
+        if (callerId.isBlank()) return
+        val database = AppDatabase.getInstance(context)
+        val securePrefs = SecurePreferencesManager(context)
+        val myUserId = securePrefs.getOrCreateUserId()
+
+        CoroutineScope(Dispatchers.IO).launch {
+            val conv = database.conversationDao().getDirectConversation(callerId)
+            val conversationId = conv?.id ?: UUID.randomUUID().toString()
+            val statusText = "Missed video call"
+
+            if (conv == null) {
+                database.conversationDao().insertOrUpdate(
+                    ConversationEntity(
+                        id = conversationId,
+                        type = "direct",
+                        title = callerName,
+                        otherUserId = callerId,
+                        lastMessageText = statusText,
+                        lastMessageTimestamp = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                database.conversationDao().updateLastMessage(conversationId, statusText, System.currentTimeMillis())
+            }
+
+            val messageEntity = MessageEntity(
+                id = UUID.randomUUID().toString(),
+                conversationId = conversationId,
+                senderId = callerId,
+                recipientId = myUserId,
+                plaintextBody = "[Call] $statusText",
+                messageType = 3,
+                mediaType = "call",
+                mediaDuration = 0,
+                status = "received",
+                timestamp = System.currentTimeMillis()
+            )
+            database.messageDao().insertOrUpdate(messageEntity)
         }
     }
 

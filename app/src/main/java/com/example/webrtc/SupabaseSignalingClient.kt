@@ -6,10 +6,10 @@ import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.broadcast
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.channel
-import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -168,7 +168,13 @@ class SupabaseSignalingClient(
     private inline fun <reified T : SignalingMessage> broadcastMessage(event: String, message: T) {
         coroutineScope.launch(Dispatchers.IO) {
             try {
+                var attempts = 0
+                while (channel?.status?.value != RealtimeChannel.Status.SUBSCRIBED && attempts < 25) {
+                    delay(100)
+                    attempts++
+                }
                 channel?.broadcast(event, message)
+                Log.d(TAG, "Sent broadcast event '$event' to call_$callId")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to broadcast $event", e)
             }

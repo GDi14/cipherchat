@@ -30,6 +30,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.Job
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.focus.onFocusChanged
@@ -622,14 +625,37 @@ fun HomeScreen(
             }
         }
     }
+    val homeCoroutineScope = rememberCoroutineScope()
+    var expansionAnimationJob by remember { mutableStateOf<Job?>(null) }
     val statusBarHeightPx = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
     val chatSurfaceExpansionLimitPx = (homeHeaderHeightPx - statusBarHeightPx).coerceAtLeast(0f)
     val homeScrollConnection = remember(
-        state.selectedTab, chatSurfaceExpansionLimitPx, chatListState, chatListHasOverflow
+        state.selectedTab, chatSurfaceExpansionLimitPx, chatListState, chatListHasOverflow, homeCoroutineScope
     ) {
         object : NestedScrollConnection {
+            private fun snapExpansionTo(target: Float) {
+                expansionAnimationJob?.cancel()
+                expansionAnimationJob = homeCoroutineScope.launch {
+                    animate(
+                        initialValue = chatSurfaceExpansionPx,
+                        targetValue = target,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { value, _ ->
+                        chatSurfaceExpansionPx = value
+                    }
+                }
+            }
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (state.selectedTab != 0) return Offset.Zero
+
+                if (source == NestedScrollSource.UserInput && expansionAnimationJob?.isActive == true) {
+                    expansionAnimationJob?.cancel()
+                    expansionAnimationJob = null
+                }
 
                 val atTop = chatListState.firstVisibleItemIndex == 0 &&
                     chatListState.firstVisibleItemScrollOffset == 0
@@ -646,6 +672,36 @@ fun HomeScreen(
                 chatSurfaceExpansionPx = (currentExpansion - delta)
                     .coerceIn(0f, chatSurfaceExpansionLimitPx)
                 return Offset(0f, delta)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (state.selectedTab != 0) return Velocity.Zero
+                val current = chatSurfaceExpansionPx
+                if (current > 0f && current < chatSurfaceExpansionLimitPx) {
+                    val target = when {
+                        available.y < -300f -> chatSurfaceExpansionLimitPx
+                        available.y > 300f -> 0f
+                        current >= chatSurfaceExpansionLimitPx / 2f -> chatSurfaceExpansionLimitPx
+                        else -> 0f
+                    }
+                    snapExpansionTo(target)
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (state.selectedTab != 0) return Velocity.Zero
+                val current = chatSurfaceExpansionPx
+                if (current > 0f && current < chatSurfaceExpansionLimitPx) {
+                    val target = when {
+                        available.y < -300f -> chatSurfaceExpansionLimitPx
+                        available.y > 300f -> 0f
+                        current >= chatSurfaceExpansionLimitPx / 2f -> chatSurfaceExpansionLimitPx
+                        else -> 0f
+                    }
+                    snapExpansionTo(target)
+                }
+                return Velocity.Zero
             }
         }
     }
@@ -890,6 +946,7 @@ fun HomeScreen(
                                     onSearchQueryChange = { pageSearchQuery = it }, showSearchField = false, onOpenProfile = onOpenProfile,
                                     homeListState = chatListState,
                                     sheetExpansionPx = chatSurfaceExpansionPx,
+                                    expansionLimitPx = chatSurfaceExpansionLimitPx,
                                     onChatListOverflowChange = { chatListHasOverflow = it },
                                     onYourCircleCenterMeasured = { yourCircleCenterYInRootPx = it },
                                     onOpenConversationWithFriend = { friend ->
@@ -919,7 +976,7 @@ fun M3ChatsTab(conversations: List<ConversationEntity>, onOpenConversation: (Str
                favoriteFriendIds: Set<String> = emptySet(), scopeKey: String = "chats",
                searchQuery: String? = null, onSearchQueryChange: ((String) -> Unit)? = null,
                showSearchField: Boolean = true, onOpenProfile: (String) -> Unit = {},
-               homeListState: LazyListState? = null, sheetExpansionPx: Float = 0f,
+               homeListState: LazyListState? = null, sheetExpansionPx: Float = 0f, expansionLimitPx: Float = 0f,
                onChatListOverflowChange: (Boolean) -> Unit = {},
                onYourCircleCenterMeasured: (Int) -> Unit = {},
                onOpenConversationWithFriend: (ProfileEntity) -> Unit = {},
@@ -946,22 +1003,25 @@ fun M3ChatsTab(conversations: List<ConversationEntity>, onOpenConversation: (Str
         }
     }
     val listState = homeListState ?: rememberLazyListState()
-    LaunchedEffect(listState, visible) {
-        val conversationKeys = visible.map { it.id }.toSet()
+    LaunchedEffect(listState, visible, expansionLimitPx) {
         snapshotFlow {
-            val atTop = listState.firstVisibleItemIndex == 0 &&
+            val atTop = sheetExpansionPx == 0f && listState.firstVisibleItemIndex == 0 &&
                 listState.firstVisibleItemScrollOffset == 0
-            if (!atTop || listState.layoutInfo.totalItemsCount == 0) {
+            if (!atTop || listState.layoutInfo.totalItemsCount == 0 || expansionLimitPx <= 0f) {
                 null
             } else {
                 val layoutInfo = listState.layoutInfo
-                val visibleConversationItems = layoutInfo.visibleItemsInfo.filter { it.key in conversationKeys }
-                val allConversationsFit = visibleConversationItems.size == conversationKeys.size &&
-                    visibleConversationItems.all {
-                        it.offset >= layoutInfo.viewportStartOffset &&
-                            it.offset + it.size <= layoutInfo.viewportEndOffset
-                    }
-                conversationKeys.isNotEmpty() && !allConversationsFit
+                val visibleItems = layoutInfo.visibleItemsInfo
+                if (visibleItems.isEmpty()) {
+                    false
+                } else {
+                    val lastVisibleItem = visibleItems.last()
+                    val visibleOverflow = (lastVisibleItem.offset + lastVisibleItem.size - layoutInfo.viewportEndOffset).coerceAtLeast(0)
+                    val remainingItemsCount = layoutInfo.totalItemsCount - 1 - lastVisibleItem.index
+                    val avgItemSize = if (visibleItems.isNotEmpty()) visibleItems.sumOf { it.size } / visibleItems.size else 0
+                    val totalOverflow = visibleOverflow + (remainingItemsCount * avgItemSize)
+                    totalOverflow >= expansionLimitPx
+                }
             }
         }.filterNotNull().distinctUntilChanged().collect(onChatListOverflowChange)
     }

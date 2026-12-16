@@ -1,9 +1,23 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -416,12 +430,108 @@ fun ExpressiveContainedLoadingIndicator(
     }
 }
 
+/**
+ * Expressive Voice Glow Ocean Beam visualizer for voice recording and playback.
+ * Replaces linear indicators with a reactive, glowing ocean beam animation.
+ */
 @Composable
 fun ExpressiveWaveform(progress: Float, playing: Boolean, modifier: Modifier = Modifier) {
-    androidx.compose.material3.LinearProgressIndicator(
-        progress = { progress.coerceIn(0f, 1f) },
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.outlineVariant
+    val infiniteTransition = rememberInfiniteTransition(label = "voice_glow_ocean")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "glow_phase"
     )
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow_pulse"
+    )
+
+    val oceanCyan = Color(0xFF00E5FF)
+    val oceanBlue = Color(0xFF0288D1)
+    val oceanTeal = Color(0xFF00BFA5)
+    val deepSea = Color(0xFF006064)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        deepSea.copy(alpha = 0.5f * glowPulse),
+                        oceanBlue.copy(alpha = 0.3f * glowPulse),
+                        oceanCyan.copy(alpha = 0.5f * glowPulse)
+                    )
+                )
+            )
+    ) {
+        val width = size.width
+        val height = size.height
+        val barCount = 32
+        val barSpacing = width / barCount
+        val barWidth = (barSpacing * 0.65f).coerceAtLeast(3f)
+
+        // Soft ambient ocean beam glow in the background
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    oceanCyan.copy(alpha = 0.4f * glowPulse),
+                    oceanTeal.copy(alpha = 0.2f * glowPulse),
+                    Color.Transparent
+                ),
+                center = Offset(width / 2f, height / 2f),
+                radius = width * 0.6f
+            )
+        )
+
+        // Dynamic voice reactive ocean beam bars
+        val safeProgress = progress.coerceIn(0f, 1f)
+        for (i in 0 until barCount) {
+            val x = i * barSpacing + barSpacing / 2f
+            val normalizedX = i.toFloat() / barCount
+            val sinVal = sin(normalizedX * 4 * Math.PI + phase).toFloat()
+            val cosVal = cos(normalizedX * 2 * Math.PI - phase * 0.5f).toFloat()
+
+            val baseAmp = if (playing) (0.35f + 0.65f * abs(sinVal * cosVal)) else 0.2f
+            val barHeight = (height * 0.85f * baseAmp).coerceAtLeast(6f)
+            val top = (height - barHeight) / 2f
+
+            val isPassed = normalizedX <= safeProgress
+            val barColor = when (i % 3) {
+                0 -> oceanCyan
+                1 -> oceanBlue
+                else -> oceanTeal
+            }.let { color ->
+                if (progress > 0f && !isPassed) color.copy(alpha = 0.35f) else color
+            }
+
+            // Outer glow line
+            drawLine(
+                color = barColor.copy(alpha = 0.35f * glowPulse),
+                start = Offset(x, top - 2f),
+                end = Offset(x, top + barHeight + 2f),
+                strokeWidth = barWidth + 4f,
+                cap = StrokeCap.Round
+            )
+
+            // Primary voice beam line
+            drawLine(
+                color = if (playing) barColor else barColor.copy(alpha = 0.5f),
+                start = Offset(x, top),
+                end = Offset(x, top + barHeight),
+                strokeWidth = barWidth,
+                cap = StrokeCap.Round
+            )
+        }
+    }
 }

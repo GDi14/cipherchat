@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,9 @@ class AudioRecorderHelper(private val context: Context) {
     private var mediaRecorder: MediaRecorder? = null
     private var currentFile: File? = null
     private var startTimeMillis: Long = 0L
+    private var visualizer: Visualizer? = null
+    @Volatile private var frequencyLevels = floatArrayOf(0f, 0f, 0f)
+    @Volatile private var hasFrequencyCapture = false
     var isRecording: Boolean = false
         private set
 
@@ -40,6 +44,10 @@ class AudioRecorderHelper(private val context: Context) {
                 start()
             }
             mediaRecorder = recorder
+            // MediaRecorder does not expose audioSessionId, so we pass 0 for global mix.
+            // This may fail depending on permissions (requires MODIFY_AUDIO_SETTINGS),
+            // but startSpectrumCapture will catch the exception and fall back to amplitude.
+            startSpectrumCapture(0)
             startTimeMillis = System.currentTimeMillis()
             isRecording = true
             true
@@ -54,6 +62,7 @@ class AudioRecorderHelper(private val context: Context) {
     fun stopRecording(): Pair<File, Int>? {
         if (!isRecording || mediaRecorder == null) return null
         return try {
+            stopSpectrumCapture()
             mediaRecorder?.apply {
                 stop()
                 release()
@@ -78,7 +87,80 @@ class AudioRecorderHelper(private val context: Context) {
         cleanup()
     }
 
+    /** Peak PCM amplitude since the previous poll (0..32767 on Android). */
+    fun getNormalizedAmplitude(): Float {
+        if (!isRecording) return 0f
+        return try {
+            ((mediaRecorder?.maxAmplitude ?: 0) / 8000f).coerceIn(0f, 1f)
+        } catch (_: RuntimeException) {
+            0f
+        }
+    }
+
+    fun getFrequencyLevels(): List<Float> =
+        if (hasFrequencyCapture) frequencyLevels.toList() else emptyList()
+
+    private fun startSpectrumCapture(audioSessionId: Int) {
+        stopSpectrumCapture()
+        try {
+            val size = Visualizer.getCaptureSizeRange().let { (minSize, maxSize) ->
+                Integer.highestOneBit(maxSize).coerceAtLeast(minSize)
+            }
+            visualizer = Visualizer(audioSessionId).apply {
+                captureSize = size
+                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(v: Visualizer, data: ByteArray, samplingRate: Int) = Unit
+
+                    override fun onFftDataCapture(v: Visualizer, data: ByteArray, samplingRate: Int) {
+                        frequencyLevels = extractFrequencyLevels(data, samplingRate)
+                        hasFrequencyCapture = true
+                    }
+                }, (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(1), false, true)
+                enabled = true
+            }
+        } catch (_: Exception) {
+            // Some devices do not expose a Visualizer for MediaRecorder.
+            // Amplitude-driven motion remains available as a fallback.
+            visualizer = null
+        }
+    }
+
+    private fun stopSpectrumCapture() {
+        try {
+            visualizer?.enabled = false
+            visualizer?.release()
+        } catch (_: Exception) { }
+        visualizer = null
+        frequencyLevels = floatArrayOf(0f, 0f, 0f)
+        hasFrequencyCapture = false
+    }
+
+    private fun extractFrequencyLevels(fft: ByteArray, samplingRateMilliHz: Int): FloatArray {
+        val sampleRate = samplingRateMilliHz / 1000f
+        // FFT data packs real/imaginary bytes for each bin, so there are
+        // fft.size / 2 frequency bins in the captured byte array.
+        val binHz = sampleRate / (fft.size / 2f)
+        val bands = arrayOf(40f..250f, 250f..2000f, 2000f..8000f)
+        return FloatArray(3) { bandIndex ->
+            val range = bands[bandIndex]
+            val firstBin = maxOf(1, (range.start / binHz).toInt())
+            val lastBin = minOf(fft.size / 2 - 1, (range.endInclusive / binHz).toInt())
+            var power = 0.0
+            var count = 0
+            for (bin in firstBin..lastBin) {
+                val real = fft[2 * bin].toInt()
+                val imaginary = fft[2 * bin + 1].toInt()
+                power += real * real + imaginary * imaginary
+                count++
+            }
+            val rms = if (count > 0) kotlin.math.sqrt(power / count).toFloat() else 0f
+            // Map FFT byte energy to a useful 0..1 envelope before VoiceBeam gain.
+            (rms / 45f).coerceIn(0f, 1f)
+        }
+    }
+
     private fun cleanup() {
+        stopSpectrumCapture()
         try {
             mediaRecorder?.apply {
                 stop()

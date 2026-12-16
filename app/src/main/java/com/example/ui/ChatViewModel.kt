@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 data class ChatUiState(
     val conversation: ConversationEntity? = null,
@@ -38,6 +39,8 @@ data class ChatUiState(
     val replyingTo: MessageEntity? = null,
     val isRecordingVoice: Boolean = false,
     val voiceDurationSeconds: Int = 0,
+    val voiceLevel: Float = 0f,
+    val voiceFrequencyBands: List<Float> = emptyList(),
     val playingAudioMessageId: String? = null,
     val audioProgress: Float = 0f,
     val audioCurrentSeconds: Int = 0,
@@ -165,27 +168,8 @@ class ChatViewModel(
         if (text.isBlank()) return null
         val replyTo = _uiState.value.replyingTo
         val timestamp = System.currentTimeMillis()
-        val provisional = MessageEntity(
-            id = java.util.UUID.randomUUID().toString(),
-            conversationId = conversationId,
-            senderId = myUserId,
-            senderName = myDisplayName,
-            recipientId = _uiState.value.conversation?.otherUserId,
-            plaintextBody = text,
-            replyToId = replyTo?.id,
-            replySnippet = replyTo?.let { if (it.plaintextBody.isNotBlank()) it.plaintextBody.take(60) else "[Media]" },
-            status = "sending",
-            timestamp = timestamp
-        )
+        val messageId = UUID.randomUUID().toString()
 
-        // Let the screen register the flight proxy before publishing the real
-        // row, so Compose cannot draw both during the same send handoff.
-        onProvisionalCreated(provisional)
-
-        // Publish the row synchronously so Compose can lay it out before the
-        // repository starts encryption or any network work.
-        _pendingMessages.update { it + provisional }
-        
         _uiState.value = _uiState.value.copy(
             inputText = "",
             replyingTo = null,
@@ -198,16 +182,17 @@ class ChatViewModel(
                 conversationId = conversationId,
                 text = text,
                 replyToMessage = replyTo,
-                messageId = provisional.id,
-                timestamp = provisional.timestamp
+                messageId = messageId,
+                timestamp = timestamp
             )
+
             result.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     errorMessage = err.localizedMessage ?: "Failed to send encrypted message"
                 )
             }
         }
-        return provisional
+        return null
     }
 
     fun startVoiceRecording(): Boolean {
@@ -216,15 +201,21 @@ class ChatViewModel(
         if (started) {
             _uiState.value = _uiState.value.copy(
                 isRecordingVoice = true,
-                voiceDurationSeconds = 0
+                voiceDurationSeconds = 0,
+                voiceLevel = 0f,
+                voiceFrequencyBands = emptyList()
             )
             voiceTimerJob?.cancel()
             voiceTimerJob = viewModelScope.launch {
-                var sec = 0
+                val startedAt = System.currentTimeMillis()
                 while (audioRecorder.isRecording) {
-                    delay(1000)
-                    sec++
-                    _uiState.value = _uiState.value.copy(voiceDurationSeconds = sec)
+                    delay(50)
+                    val elapsedMs = System.currentTimeMillis() - startedAt
+                    _uiState.value = _uiState.value.copy(
+                        voiceDurationSeconds = (elapsedMs / 1000).toInt(),
+                        voiceLevel = audioRecorder.getNormalizedAmplitude(),
+                        voiceFrequencyBands = audioRecorder.getFrequencyLevels()
+                    )
                 }
             }
         }
@@ -234,7 +225,7 @@ class ChatViewModel(
     fun stopAndSendVoiceRecording() {
         voiceTimerJob?.cancel()
         val result = audioRecorder.stopRecording()
-        _uiState.value = _uiState.value.copy(isRecordingVoice = false, voiceDurationSeconds = 0)
+        _uiState.value = _uiState.value.copy(isRecordingVoice = false, voiceDurationSeconds = 0, voiceLevel = 0f, voiceFrequencyBands = emptyList())
 
         if (result != null) {
             val (file, duration) = result
@@ -265,7 +256,7 @@ class ChatViewModel(
     fun cancelVoiceRecording() {
         voiceTimerJob?.cancel()
         audioRecorder.cancelRecording()
-        _uiState.value = _uiState.value.copy(isRecordingVoice = false, voiceDurationSeconds = 0)
+        _uiState.value = _uiState.value.copy(isRecordingVoice = false, voiceDurationSeconds = 0, voiceLevel = 0f, voiceFrequencyBands = emptyList())
     }
 
     fun sendMediaUri(uri: Uri, mimeType: String) {

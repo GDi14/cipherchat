@@ -61,4 +61,17 @@ class AudioRecorderHelper(private val context: Context) {
     }
 
     fun isRecording(): Boolean = isRecording
+
+    fun getNormalizedAmplitude(): Float {
+        if (!isRecording) return 0f
+        return try {
+            val maxAmp = mediaRecorder?.maxAmplitude ?: 0
+            // Normal human speech often ranges from 2000 to 10000 on most Android mics
+            // We scale relative to 4000 to make the VoiceBeam highly responsive visually
+            val scaled = maxAmp / 4000f
+            scaled.coerceIn(0f, 1f)
+        } catch (e: Exception) {
+            0f
+        }
+    }
 }

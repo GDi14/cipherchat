@@ -1,10 +1,13 @@
 package com.example.ui.call
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -27,8 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.ui.components.ExpressiveAvatar
 import com.example.ui.theme.ExpressiveButtonShape
 import com.example.ui.theme.ExpressiveCardShape
@@ -80,6 +85,30 @@ fun CallScreen(
         ),
         label = "pulse_alpha"
     )
+
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val cameraGranted = permissions[Manifest.permission.CAMERA] ?: false
+        val audioGranted = permissions[Manifest.permission.RECORD_AUDIO] ?: false
+        if (cameraGranted || audioGranted) {
+            viewModel.initializeLocalMedia()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!hasCamera || !hasAudio) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.RECORD_AUDIO
+                )
+            )
+        }
+    }
 
     LaunchedEffect(callSessionState) {
         if (callSessionState is CallViewModel.CallSessionState.Ended) {
@@ -179,10 +208,11 @@ fun CallScreen(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = when (callSessionState) {
-                                is CallViewModel.CallSessionState.Ringing -> "Ringing..."
-                                is CallViewModel.CallSessionState.Connecting -> "Connecting WebRTC..."
-                                is CallViewModel.CallSessionState.Ended -> "Call Ended"
+                            text = when {
+                                connectionState == PeerConnection.PeerConnectionState.CONNECTED -> "Connected"
+                                callSessionState is CallViewModel.CallSessionState.Connecting -> "Connecting WebRTC..."
+                                callSessionState is CallViewModel.CallSessionState.Ringing -> if (viewModel.isCaller) "Ringing..." else "Connecting..."
+                                callSessionState is CallViewModel.CallSessionState.Ended -> "Call Ended"
                                 else -> "Connecting..."
                             },
                             style = MaterialTheme.typography.labelMedium,

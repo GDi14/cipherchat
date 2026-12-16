@@ -1,6 +1,7 @@
 package com.example.webrtc
 
 import android.content.Context
+import android.media.AudioManager
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,10 +15,13 @@ class WebRTCManager(
     private val eglBase = EglBase.create()
     private val factory: PeerConnectionFactory
 
+    private var audioManager: AudioManager? = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var peerConnection: PeerConnection? = null
     private var localVideoSource: VideoSource? = null
     private var localAudioSource: AudioSource? = null
     private var videoCapturer: VideoCapturer? = null
+
+    private val queuedIceCandidates = mutableListOf<IceCandidate>()
 
     var localVideoTrack: VideoTrack? = null
         private set
@@ -47,7 +51,29 @@ class WebRTCManager(
 
     fun getEglBaseContext(): EglBase.Context = eglBase.eglBaseContext
 
+    fun startAudioSession() {
+        try {
+            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager?.isSpeakerphoneOn = true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error starting audio session", e)
+        }
+    }
+
+    fun stopAudioSession() {
+        try {
+            audioManager?.mode = AudioManager.MODE_NORMAL
+            audioManager?.isSpeakerphoneOn = false
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping audio session", e)
+        }
+    }
+
     fun initializeLocalMedia() {
+        if (localVideoTrack != null || localAudioTrack != null) return
+
+        startAudioSession()
+
         // 1. Create Video Capturer (Camera)
         videoCapturer = createVideoCapturer()
         
@@ -68,7 +94,10 @@ class WebRTCManager(
     fun startCall(remoteUserId: String) {
         setupPeerConnection(remoteUserId)
         
-        val constraints = MediaConstraints()
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+        }
         peerConnection?.createOffer(object : SdpObserver {
             override fun onCreateSuccess(sessionDescription: SessionDescription?) {
                 sessionDescription?.let {
@@ -90,7 +119,12 @@ class WebRTCManager(
         peerConnection?.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(p0: SessionDescription?) {}
             override fun onSetSuccess() {
+                drainQueuedIceCandidates()
                 // Create Answer
+                val constraints = MediaConstraints().apply {
+                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+                }
                 peerConnection?.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(sessionDescription: SessionDescription?) {
                         sessionDescription?.let {
@@ -101,7 +135,7 @@ class WebRTCManager(
                     override fun onSetSuccess() {}
                     override fun onCreateFailure(error: String?) { Log.e(TAG, "Failed to create answer: $error") }
                     override fun onSetFailure(error: String?) { Log.e(TAG, "Failed to set answer: $error") }
-                }, MediaConstraints())
+                }, constraints)
             }
             override fun onCreateFailure(error: String?) {}
             override fun onSetFailure(error: String?) { Log.e(TAG, "Failed to set remote offer: $error") }
@@ -112,7 +146,9 @@ class WebRTCManager(
         val remoteSdp = SessionDescription(SessionDescription.Type.ANSWER, sdpDescription)
         peerConnection?.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(p0: SessionDescription?) {}
-            override fun onSetSuccess() {}
+            override fun onSetSuccess() {
+                drainQueuedIceCandidates()
+            }
             override fun onCreateFailure(error: String?) {}
             override fun onSetFailure(error: String?) { Log.e(TAG, "Failed to set remote answer: $error") }
         }, remoteSdp)
@@ -120,17 +156,38 @@ class WebRTCManager(
 
     fun handleIceCandidate(sdpMid: String, sdpMLineIndex: Int, sdp: String) {
         val candidate = IceCandidate(sdpMid, sdpMLineIndex, sdp)
-        peerConnection?.addIceCandidate(candidate)
+        if (peerConnection?.remoteDescription != null) {
+            peerConnection?.addIceCandidate(candidate)
+        } else {
+            synchronized(queuedIceCandidates) {
+                queuedIceCandidates.add(candidate)
+            }
+        }
+    }
+
+    private fun drainQueuedIceCandidates() {
+        synchronized(queuedIceCandidates) {
+            for (candidate in queuedIceCandidates) {
+                peerConnection?.addIceCandidate(candidate)
+            }
+            queuedIceCandidates.clear()
+        }
     }
 
     private fun setupPeerConnection(remoteUserId: String) {
         if (peerConnection != null) return
 
-        val rtcConfig = PeerConnection.RTCConfiguration(
-            listOf(
-                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-            )
+        val iceServers = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer()
         )
+
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        }
 
         peerConnection = factory.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
@@ -151,11 +208,13 @@ class WebRTCManager(
             override fun onRenegotiationNeeded() {}
 
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                Log.d(TAG, "PeerConnection state changed to: $newState")
                 newState?.let { _connectionState.value = it }
             }
 
             override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {
                 val track = receiver?.track()
+                Log.d(TAG, "onAddTrack received: ${track?.kind()}")
                 if (track is VideoTrack) {
                     _remoteVideoTrack.value = track
                 }
@@ -186,6 +245,7 @@ class WebRTCManager(
     }
 
     fun endCall() {
+        stopAudioSession()
         videoCapturer?.tryStopCapture()
         videoCapturer?.dispose()
         localVideoSource?.dispose()
@@ -204,3 +264,4 @@ class WebRTCManager(
         private const val TAG = "WebRTCManager"
     }
 }
+

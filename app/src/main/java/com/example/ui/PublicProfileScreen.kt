@@ -28,6 +28,8 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -99,6 +101,12 @@ fun PublicProfilePage(
     val isOwnProfile = userId == friendRepository.myUserId
     val requestPending = requests.any {
         it.status == "pending" && it.senderId == friendRepository.myUserId && it.receiverId == userId
+    }
+    var peerFingerprint by remember(userId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(userId) {
+        if (!isOwnProfile) {
+            peerFingerprint = runCatching { homeViewModel.chatRepository.peerFingerprint(userId) }.getOrNull()
+        }
     }
 
     LaunchedEffect(userId, reloadKey, if (isOwnProfile) uiState.profileAppearance else null) {
@@ -247,6 +255,41 @@ fun PublicProfilePage(
                                                 title = "CONNECTION",
                                                 value = if (isFriend) "Friends" else "CypherChat",
                                                 modifier = Modifier.padding(16.dp), appearance = profileAppearance, ink = inkColor
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = MaterialTheme.shapes.large,
+                                        color = inkColor.copy(alpha = 0.08f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.VerifiedUser,
+                                                    contentDescription = null,
+                                                    tint = inkColor,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                ProfileWeightText(
+                                                    "E2E SAFETY NUMBER",
+                                                    weight = profileAppearance.effectiveProfileWeight(),
+                                                    width = profileAppearance.width,
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = profileFont),
+                                                    color = inkColor
+                                                )
+                                            }
+                                            ProfileWeightText(
+                                                peerFingerprint ?: "Signal Device-Exclusive Safety Keys",
+                                                weight = profileAppearance.effectiveProfileWeight(),
+                                                width = profileAppearance.width,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = inkColor.copy(alpha = 0.85f)
                                             )
                                         }
                                     }

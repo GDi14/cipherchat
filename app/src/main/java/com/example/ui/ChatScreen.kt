@@ -5,22 +5,48 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -31,28 +57,40 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -85,6 +123,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
@@ -148,15 +187,18 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
@@ -170,6 +212,8 @@ import com.example.ui.components.ExpressiveAvatar
 import com.example.ui.components.ExpressiveReceiptIcon
 import com.example.ui.components.ExpressiveContainedLoadingIndicator
 import com.example.ui.components.ExpressiveWaveform
+import com.example.ui.components.VoiceRecorderBar
+import com.example.ui.components.voiceglow.VoiceBeamColorVariant
 import com.example.ui.viewer.FullscreenMediaViewerDialog
 import com.example.ui.theme.PillShape
 import com.example.ui.theme.ExpressiveIncomingBubbleShape
@@ -192,25 +236,71 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private data class SendFlight(
-    val messageId: String,
-    val text: String,
-    val startedAt: Long,
-    val start: Rect,
-    val end: Rect? = null,
-    val endMeasured: Boolean = false,
-    val scrollDistance: Float = 0f,
-    val startMessageCount: Int = 0,
-    val textWidth: Float = start.width,
-    val bubbleHeight: Float = start.height
-)
+private fun getM3ExpressiveBubbleShape(
+    isOutgoing: Boolean,
+    isGroupFirst: Boolean,
+    isGroupLast: Boolean
+): RoundedCornerShape {
+    val mainRadius = 19.dp
+    val groupedRadius = 4.dp
 
-private fun Rect.relativeTo(origin: Offset) = Rect(
-    left = left - origin.x,
-    top = top - origin.y,
-    right = right - origin.x,
-    bottom = bottom - origin.y
-)
+    if (isGroupFirst && isGroupLast) {
+        return RoundedCornerShape(mainRadius)
+    }
+    return if (isOutgoing) {
+        when {
+            isGroupFirst -> RoundedCornerShape(topStart = mainRadius, topEnd = mainRadius, bottomEnd = groupedRadius, bottomStart = mainRadius)
+            isGroupLast -> RoundedCornerShape(topStart = mainRadius, topEnd = groupedRadius, bottomEnd = mainRadius, bottomStart = mainRadius)
+            else -> RoundedCornerShape(topStart = mainRadius, topEnd = groupedRadius, bottomEnd = groupedRadius, bottomStart = mainRadius)
+        }
+    } else {
+        when {
+            isGroupFirst -> RoundedCornerShape(topStart = mainRadius, topEnd = mainRadius, bottomEnd = mainRadius, bottomStart = groupedRadius)
+            isGroupLast -> RoundedCornerShape(topStart = groupedRadius, topEnd = mainRadius, bottomEnd = mainRadius, bottomStart = mainRadius)
+            else -> RoundedCornerShape(topStart = groupedRadius, topEnd = mainRadius, bottomEnd = mainRadius, bottomStart = groupedRadius)
+        }
+    }
+}
+
+private suspend fun LazyListState.animateScrollToItemEased(
+    targetIndex: Int = 0,
+    animationSpec: FiniteAnimationSpec<Float> = tween(
+        durationMillis = 400,
+        easing = ExpressiveMotion.EmphasizedEasing
+    )
+) {
+    if (layoutInfo.visibleItemsInfo.isEmpty()) return
+    val firstVisible = firstVisibleItemIndex
+    if (firstVisible == targetIndex && firstVisibleItemScrollOffset == 0) return
+
+    val visibleItems = layoutInfo.visibleItemsInfo
+    val targetItem = visibleItems.firstOrNull { it.index == targetIndex }
+
+    if (targetItem != null) {
+        val delta = targetItem.offset.toFloat()
+        if (abs(delta) > 0.5f) {
+            animateScrollBy(delta, animationSpec)
+        }
+    } else {
+        if (abs(firstVisible - targetIndex) <= 6) {
+            val avgSize = visibleItems.sumOf { it.size }.toFloat() / visibleItems.size
+            val estimatedDistance = (firstVisible - targetIndex) * avgSize + firstVisibleItemScrollOffset
+            if (abs(estimatedDistance) > 0.5f) {
+                animateScrollBy(estimatedDistance, animationSpec)
+            }
+        } else {
+            val intermediateIndex = if (firstVisible > targetIndex) targetIndex + 3 else targetIndex - 3
+            scrollToItem(intermediateIndex)
+            val updatedVisible = layoutInfo.visibleItemsInfo
+            val updatedTargetItem = updatedVisible.firstOrNull { it.index == targetIndex }
+            val remainingDistance = updatedTargetItem?.offset?.toFloat()
+                ?: (firstVisibleItemScrollOffset.toFloat() + 200f)
+            if (abs(remainingDistance) > 0.5f) {
+                animateScrollBy(remainingDistance, animationSpec)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -248,18 +338,7 @@ fun ChatScreen(
         headerAvatarPath = profile?.avatarPath
     }
     val messages = viewModel.messages.collectAsLazyPagingItems()
-    val pendingMessages by viewModel.pendingMessages.collectAsState()
-    
-    val loadedMessageIds = remember(messages.itemSnapshotList.items) {
-        messages.itemSnapshotList.items.map { it.id }.toSet()
-    }
-    
-    // Sort descending because reverseLayout=true means first item in LazyColumn is drawn at the bottom
-    val visiblePending = remember(pendingMessages, loadedMessageIds) {
-        pendingMessages.filterNot { it.id in loadedMessageIds }.sortedByDescending { it.timestamp }
-    }
-    
-    val totalMessageCount = messages.itemCount + visiblePending.size
+    val totalMessageCount = messages.itemCount
     
     val loadedMessages = messages.itemSnapshotList.items
     val groupSenderIds = remember(loadedMessages, uiState.conversation?.type) {
@@ -282,12 +361,9 @@ fun ChatScreen(
     val initialScrollIndex = remember(viewModel.conversationId, uiState.initialUnreadCount) {
         if (uiState.initialUnreadCount > 0) uiState.initialUnreadCount else 0
     }
-    val listState = remember(viewModel.conversationId) {
-        LazyListState(
-            firstVisibleItemIndex = initialScrollIndex,
-            firstVisibleItemScrollOffset = 0
-        )
-    }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     val screenScope = rememberCoroutineScope()
 
@@ -299,19 +375,32 @@ fun ChatScreen(
             runCatching { viewModel.peerFingerprint(safetyPeerId) }.getOrNull()
         } else null
     }
-    var composerBounds by remember { mutableStateOf<Rect?>(null) }
-    var sendFlight by remember { mutableStateOf<SendFlight?>(null) }
-    var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
     var composerHeightPx by remember { mutableStateOf(with(density) { 88.dp.roundToPx() }) }
     var initialMessagePositioned by remember(viewModel.conversationId) { mutableStateOf(false) }
-    var previousMessageCount by remember(viewModel.conversationId) { mutableStateOf(0) }
-    val sendFlightProgress = remember { Animatable(0f) }
-    val textMeasurer = rememberTextMeasurer()
-    val messageTextStyle = MaterialTheme.typography.bodyLarge
     val hapticFeedback = LocalHapticFeedback.current
-    val motionEnabled = LocalExpressiveMotionEnabled.current
+
+    val animatedMessageIds = remember(viewModel.conversationId) { mutableSetOf<String>() }
+    var initialLoadCompleted by remember(viewModel.conversationId) { mutableStateOf(false) }
+    var latestInitialTimestamp by remember(viewModel.conversationId) { mutableStateOf(0L) }
+
+    LaunchedEffect(totalMessageCount) {
+        if (!initialLoadCompleted && totalMessageCount > 0) {
+            for (i in 0 until messages.itemCount) {
+                messages[i]?.id?.let { animatedMessageIds.add(it) }
+            }
+            latestInitialTimestamp = messages.itemSnapshotList.items.maxOfOrNull { it.originalEntity.timestamp } ?: 0L
+            initialLoadCompleted = true
+        }
+    }
 
     val isImeVisible = WindowInsets.isImeVisible
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+
+    LaunchedEffect(imeBottomPx) {
+        if (imeBottomPx > 0 && listState.firstVisibleItemIndex <= 2) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let {
@@ -319,9 +408,11 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(totalMessageCount, uiState.sendingMediaUri) {
-        if (sendFlight != null) return@LaunchedEffect
+    val newestMessage = if (messages.itemCount > 0) messages[0]?.originalEntity else null
+    val newestMessageId = newestMessage?.id
+    val isMine = newestMessage?.senderId == viewModel.myUserId
 
+    LaunchedEffect(newestMessageId) {
         if (!initialMessagePositioned) {
             if (totalMessageCount > 0) {
                 if (uiState.initialUnreadCount <= 0) {
@@ -332,20 +423,8 @@ fun ChatScreen(
             return@LaunchedEffect
         }
 
-        if (totalMessageCount > 0) {
-            val firstVisible = listState.firstVisibleItemIndex
-            // When no unread messages are available (initialUnreadCount <= 0), or if near the bottom / sending media: stick to the bottom
-            if (uiState.initialUnreadCount <= 0 || firstVisible <= 3 || uiState.sendingMediaUri != null) {
-                listState.animateScrollToItem(0)
-            }
-        }
-    }
-
-    LaunchedEffect(isImeVisible) {
-        if (isImeVisible && totalMessageCount > 0) {
-            withFrameNanos { }
-            val targetIndex = 0
-            listState.animateScrollToItem(targetIndex)
+        if (newestMessageId != null && (isMine || listState.firstVisibleItemIndex <= 2)) {
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -368,13 +447,23 @@ fun ChatScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.statusBars,
+        containerColor = Color.Black,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(
-                shape = RectangleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.85f),
+                                Color.Black.copy(alpha = 0.50f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
             ) {
             TopAppBar(
                 navigationIcon = {
@@ -394,35 +483,37 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val directUserId = uiState.conversation?.takeIf { it.type == "direct" }?.otherUserId
-                        ExpressiveAvatar(name = title, avatarUrl = headerAvatarPath, size = 44.dp,
-                            modifier = Modifier.clickable(enabled = directUserId != null) {
-                                directUserId?.let(onOpenProfile)
-                            })
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            ExpressiveAvatar(name = title, avatarUrl = headerAvatarPath, size = 42.dp,
+                                modifier = Modifier.clickable(enabled = directUserId != null) {
+                                    directUserId?.let(onOpenProfile)
+                                })
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable(enabled = directUserId != null) {
-                                        directUserId?.let(onOpenProfile)
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                             Text(
-                                text = "Encrypted · safety numbers",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable(enabled = directUserId != null) {
+                                    directUserId?.let(onOpenProfile)
+                                }
+                            )
+                            Text(
+                                text = "Active now",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -430,44 +521,25 @@ fun ChatScreen(
                 actions = {
                     val otherUserId = uiState.conversation?.takeIf { it.type == "direct" }?.otherUserId
                     if (otherUserId != null) {
-                        IconButton(
+                        FilledTonalIconButton(
                             onClick = { onStartCall(otherUserId) },
                             modifier = Modifier.testTag("chat_audio_call_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = "Audio Call",
-                                tint = MaterialTheme.colorScheme.primary
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Audio Call"
                             )
                         }
-                        IconButton(
+                        FilledTonalIconButton(
                             onClick = { onStartCall(otherUserId) },
                             modifier = Modifier.testTag("chat_video_call_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Videocam,
-                                contentDescription = "Video Call",
-                                tint = MaterialTheme.colorScheme.primary
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = "Video Call"
                             )
                         }
                     }
-                    AssistChip(
-                        onClick = { showSafetySheet = true },
-                        label = { Text("Safety") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.VerifiedUser,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
@@ -480,76 +552,28 @@ fun ChatScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
                 .consumeWindowInsets(innerPadding)
-                .imePadding()
-                .onGloballyPositioned {
-                overlayOrigin = it.positionInRoot()
-            }
         ) {
             val unreadCount = uiState.initialUnreadCount
             val hasUnreadDivider = unreadCount > 0
-            
+
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
-                    bottom = 8.dp
+                    top = 80.dp,
+                    bottom = 88.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .widthIn(max = 960.dp)
                     .fillMaxSize()
-                    .padding(bottom = with(density) { composerHeightPx.toDp() })
+                    .imePadding()
+                    .navigationBarsPadding()
                     .align(Alignment.Center)
-                    .graphicsLayer {
-                        alpha = if (initialMessagePositioned || totalMessageCount == 0) 1f else 0f
-                    }
             ) {
-                items(visiblePending, key = { it.id }) { message ->
-                    val isInSendFlight = sendFlight?.let { flight ->
-                        message.id == flight.messageId
-                    } == true
-                    M3MessageItem(
-                        modifier = Modifier,
-                        message = message,
-                        animateEmphasis = message.id in emphasisAnimationMessageIds,
-                        voiceOfUserEnabled = voiceOfUserEnabled,
-                        onEmphasisAnimationComplete = viewModel::completeEmphasisAnimation,
-                        isOutgoing = message.senderId == viewModel.myUserId,
-                        showSenderBadge = uiState.conversation?.type == "group",
-                        senderLabel = message.senderName ?: if (message.senderId == viewModel.myUserId) {
-                            viewModel.myDisplayName
-                        } else {
-                            "Friend"
-                        },
-                        senderAvatarPath = groupSenderAvatarPaths[message.senderId],
-                        onReply = { viewModel.setReplyingTo(message) },
-                        onDelete = { viewModel.hideMessage(message) },
-                        onPlayAudio = { viewModel.playAudio(message) },
-                        isPlayingAudio = uiState.playingAudioMessageId == message.id,
-                        audioProgress = if (uiState.playingAudioMessageId == message.id) uiState.audioProgress else 0f,
-                        onViewMedia = { viewModel.openMediaViewer(message) },
-                        hideOutgoingBubble = isInSendFlight,
-                        onBounds = { bounds ->
-                            val flight = sendFlight
-                            if (flight != null && message.id == flight.messageId
-                            ) {
-                                val target = bounds.relativeTo(overlayOrigin)
-                                val desiredBottom = flight.start.top - with(density) { 8.dp.toPx() }
-                                sendFlight = flight.copy(
-                                    end = target,
-                                    endMeasured = true,
-                                    scrollDistance = target.bottom - desiredBottom
-                                )
-                            }
-                        }
-                    )
-                }
-                
                 items(
                     count = messages.itemCount,
                     key = messages.itemKey { it.id },
@@ -580,19 +604,49 @@ fun ChatScreen(
                     }
 
                     if (message != null) {
-                    val isInSendFlight = sendFlight?.let { flight ->
-                        message.id == flight.messageId
-                    } == true
+                    val olderInTimeMsg = if (index < messages.itemCount - 1) messages[index + 1]?.originalEntity else null
+                    val newerInTimeMsg = if (index > 0) messages[index - 1]?.originalEntity else null
+
+                    val isGroupFirst = olderInTimeMsg == null ||
+                        olderInTimeMsg.senderId != message.senderId ||
+                        abs(message.timestamp - olderInTimeMsg.timestamp) > 60000L
+
+                    val isGroupLast = newerInTimeMsg == null ||
+                        newerInTimeMsg.senderId != message.senderId ||
+                        abs(message.timestamp - newerInTimeMsg.timestamp) > 60000L
+
+                    val showTimeHeader = olderInTimeMsg == null || abs(message.timestamp - olderInTimeMsg.timestamp) > 900000L
+                    val isLatestOutgoing = message.senderId == viewModel.myUserId && (0 until index).none { messages[it]?.originalEntity?.senderId == viewModel.myUserId }
+
+                    val isNewMessage = initialLoadCompleted && message.id !in animatedMessageIds &&
+                        (message.senderId == viewModel.myUserId || message.timestamp >= latestInitialTimestamp)
+                    if (isNewMessage) {
+                        animatedMessageIds.add(message.id)
+                        if (message.timestamp > latestInitialTimestamp) {
+                            latestInitialTimestamp = message.timestamp
+                        }
+                    }
+
+                    val topGapPadding = if (isGroupFirst) 10.dp else 0.dp
+
                     M3MessageItem(
-                        // Keep already-visible rows stationary when the database emits
-                        // a received message; animating every row caused a refresh-like
-                        // shift and amplified work in long conversations.
-                        modifier = Modifier,
+                        modifier = Modifier
+                            .padding(top = topGapPadding)
+                            .animateItem(
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            ),
                         message = message,
+                        shouldBounce = isNewMessage,
                         animateEmphasis = message.id in emphasisAnimationMessageIds,
                         voiceOfUserEnabled = voiceOfUserEnabled,
                         onEmphasisAnimationComplete = viewModel::completeEmphasisAnimation,
                         isOutgoing = message.senderId == viewModel.myUserId,
+                        isGroupFirst = isGroupFirst,
+                        isGroupLast = isGroupLast,
+                        showSeenStatus = isLatestOutgoing,
                         showSenderBadge = uiState.conversation?.type == "group",
                         senderLabel = message.senderName ?: if (message.senderId == viewModel.myUserId) {
                             viewModel.myDisplayName
@@ -605,22 +659,26 @@ fun ChatScreen(
                         onPlayAudio = { viewModel.playAudio(message) },
                         isPlayingAudio = uiState.playingAudioMessageId == message.id,
                         audioProgress = if (uiState.playingAudioMessageId == message.id) uiState.audioProgress else 0f,
-                        onViewMedia = { viewModel.openMediaViewer(message) },
-                        hideOutgoingBubble = isInSendFlight,
-                        onBounds = { bounds ->
-                            val flight = sendFlight
-                            if (flight != null && message.id == flight.messageId
-                            ) {
-                                val target = bounds.relativeTo(overlayOrigin)
-                                val desiredBottom = flight.start.top - with(density) { 8.dp.toPx() }
-                                sendFlight = flight.copy(
-                                    end = target,
-                                    endMeasured = true,
-                                    scrollDistance = target.bottom - desiredBottom
-                                )
-                            }
-                        }
+                        onViewMedia = { viewModel.openMediaViewer(message) }
                     )
+
+                    if (showTimeHeader) {
+                        val headerTimeText = remember(message.timestamp) {
+                            SimpleDateFormat("EEE, MMM d, HH:mm", Locale.getDefault()).format(Date(message.timestamp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = headerTimeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+                            )
+                        }
+                    }
                     }
                 }
                 item(key = "typing_indicator") {
@@ -658,247 +716,239 @@ fun ChatScreen(
                 }
             }
 
-            // M3 Tonal Surface Bottom Composer
-            Surface(
-                shape = RectangleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
+            // Bottom Scrim Overlay + Floating Pill Container
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .widthIn(max = 960.dp)
                     .fillMaxWidth()
-                    .onSizeChanged { composerHeightPx = it.height }
-                    .then(
-                        if (!isImeVisible) Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                        else Modifier
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.35f to Color(0xE6000000),
+                                0.65f to Color(0xFF000000)
+                            )
+                        )
                     )
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .onSizeChanged { composerHeightPx = it.height }
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Quoted Message Banner
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .widthIn(max = 840.dp)
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                ) {
+                    // Quoted Message Banner (Detached Floating Bar)
                     AnimatedVisibility(
                         visible = uiState.replyingTo != null,
                         enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                     ) {
                         uiState.replyingTo?.let { replyMsg ->
-                            OutlinedCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            Column {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF1C1C1E),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Replying to ${replyMsg.senderName ?: "Friend"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = if (replyMsg.plaintextBody.isNotBlank()) replyMsg.plaintextBody else "[Media]",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.setReplyingTo(null) }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Dismiss")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Replying to ${replyMsg.senderName ?: "Friend"}",
+                                                style = TextStyle(fontSize = 11.sp, color = Color(0xFF8E8E8E), fontWeight = FontWeight.SemiBold)
+                                            )
+                                            Text(
+                                                text = if (replyMsg.plaintextBody.isNotBlank()) replyMsg.plaintextBody else "[Media]",
+                                                style = TextStyle(fontSize = 13.sp, color = Color.White),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.setReplyingTo(null) },
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Dismiss",
+                                                tint = Color(0xFF8E8E8E),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(6.dp))
                             }
                         }
                     }
 
-                    // Input Controls Row
-                    if (uiState.isRecordingVoice) {
-                        // Voice Recording State with M3 Components
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.error)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            val minutes = uiState.voiceDurationSeconds / 60
-                            val seconds = uiState.voiceDurationSeconds % 60
-                            Text(
-                                text = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            ExpressiveWaveform(0f, true, Modifier.weight(1f).height(34.dp))
-                            IconButton(onClick = { viewModel.cancelVoiceRecording() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Cancel")
-                            }
-                            FilledIconButton(
-                                onClick = { viewModel.stopAndSendVoiceRecording() },
-                                modifier = Modifier.testTag("send_voice_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send Voice")
-                            }
-                        }
-                    } else {
-                        // Standard Composer Row with M3 OutlinedTextField & FilledIconButton
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    // Floating Pill Container
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF262626).copy(alpha = 0.85f),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.isRecordingVoice,
+                            transitionSpec = {
+                                if (targetState) {
+                                    (slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 4 } +
+                                        fadeIn(animationSpec = tween(200))) togetherWith
+                                    (slideOutHorizontally(animationSpec = tween(150, easing = FastOutSlowInEasing)) { -it / 4 } +
+                                        fadeOut(animationSpec = tween(150)))
+                                } else {
+                                    (slideInHorizontally(animationSpec = tween(220, easing = FastOutSlowInEasing)) { -it / 4 } +
+                                        fadeIn(animationSpec = tween(200))) togetherWith
+                                    (slideOutHorizontally(animationSpec = tween(150, easing = FastOutSlowInEasing)) { it / 4 } +
+                                        fadeOut(animationSpec = tween(150)))
+                                }.using(SizeTransform(clip = false))
+                            },
+                            label = "input_mode_transition"
+                        ) { isRecording ->
+                            if (isRecording) {
+                                VoiceRecorderBar(
+                                    voiceLevel = uiState.voiceLevel,
+                                    voiceFrequencyBands = uiState.voiceFrequencyBands,
+                                    durationSeconds = uiState.voiceDurationSeconds,
+                                    onSendVoiceMemo = { viewModel.stopAndSendVoiceRecording() },
+                                    onCancelRecording = { viewModel.cancelVoiceRecording() },
+                                    colorVariant = VoiceBeamColorVariant.Candy,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(all = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Color(0xFF2C2C2E))
+                                            .clickable {
+                                                photoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                )
+                                            }
+                                            .testTag("attach_media_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = "Attach media",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                    },
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .testTag("attach_media_button")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Attach media")
-                                }
+                                    }
 
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(PillShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, PillShape)
-                                        .onGloballyPositioned {
-                                            composerBounds = it.boundsInRoot().relativeTo(overlayOrigin)
-                                        }
-                                ) {
-                                    OutlinedTextField(
+                                    BasicTextField(
                                         value = uiState.inputText,
                                         onValueChange = { viewModel.onInputTextChanged(it) },
-                                        placeholder = { Text("Message") },
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                         maxLines = 4,
-                                        shape = PillShape,
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                            focusedBorderColor = Color.Transparent,
-                                            unfocusedBorderColor = Color.Transparent,
-                                            disabledBorderColor = Color.Transparent,
-                                            errorBorderColor = Color.Transparent,
-                                            focusedContainerColor = Color.Transparent,
-                                            unfocusedContainerColor = Color.Transparent,
-                                            disabledContainerColor = Color.Transparent,
-                                            errorContainerColor = Color.Transparent
-                                        ),
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(end = 48.dp)
-                                            .testTag("message_input")
+                                            .weight(1f)
+                                            .testTag("message_input"),
+                                        decorationBox = { innerTextField ->
+                                            Box(
+                                                contentAlignment = Alignment.CenterStart,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp)
+                                            ) {
+                                                if (uiState.inputText.isEmpty()) {
+                                                    Text(
+                                                        text = "Message",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.60f)
+                                                    )
+                                                }
+                                                innerTextField()
+                                            }
+                                        }
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            if (uiState.inputText.isNotBlank()) {
-                                                val startMessageCount = totalMessageCount
-                                                viewModel.sendTextMessage { provisionalMessage ->
-                                                    composerBounds?.let { inputBounds ->
-                                                    val text = provisionalMessage.plaintextBody
-                                                    val minBubbleWidth = with(density) { 56.dp.toPx() }
-                                                    val maxBubbleWidth = with(density) { 310.dp.toPx() }
-                                                    val horizontalPadding = with(density) { 24.dp.toPx() }
-                                                    val maxTextWidth = (minOf(inputBounds.width, maxBubbleWidth) - horizontalPadding)
-                                                        .roundToInt().coerceAtLeast(1)
-                                                    val textLayout = textMeasurer.measure(
-                                                        text = text,
-                                                        style = messageTextStyle,
-                                                        constraints = Constraints(maxWidth = maxTextWidth)
-                                                    )
-                                                    val estimatedWidth = (textLayout.size.width + horizontalPadding)
-                                                        .coerceIn(minBubbleWidth, minOf(inputBounds.width, maxBubbleWidth))
-                                                    // Includes the text, timestamp row, gap, and bubble padding.
-                                                    val estimatedHeight = textLayout.size.height + with(density) { 36.dp.toPx() }
-                                                    val endBottom = inputBounds.top - with(density) { 8.dp.toPx() }
-                                                    val estimatedEnd = Rect(
-                                                        left = inputBounds.right - estimatedWidth,
-                                                        top = endBottom - estimatedHeight,
-                                                        right = inputBounds.right,
-                                                        bottom = endBottom
-                                                    )
 
-                                                    val layoutInfo = listState.layoutInfo
-                                                    val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull()
-                                                    val itemSpacingPx = with(density) { 8.dp.toPx() }
-                                                    val distanceToExistingBottom = if (firstVisible == null) {
-                                                        0f
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Crossfade(
+                                            targetState = uiState.inputText.isNotBlank(),
+                                            animationSpec = tween(150),
+                                            label = "send_mic_crossfade"
+                                        ) { hasText ->
+                                            if (hasText) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                                        .clickable {
+                                                            if (uiState.inputText.isNotBlank()) {
+                                                                viewModel.sendTextMessage { }
+                                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            }
+                                                        }
+                                                        .testTag("send_message_button"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (uiState.isSending) {
+                                                        ExpressiveContainedLoadingIndicator(
+                                                            Modifier.size(20.dp),
+                                                            color = MaterialTheme.colorScheme.onPrimary,
+                                                            size = 14.dp
+                                                        )
                                                     } else {
-                                                        val averageExtent = layoutInfo.visibleItemsInfo
-                                                            .map { it.size + itemSpacingPx }
-                                                            .average()
-                                                            .toFloat()
-                                                        val itemsBefore = firstVisible.index
-                                                        val visibleGap = firstVisible.offset.toFloat()
-                                                        (itemsBefore * averageExtent + visibleGap).coerceAtLeast(0f)
-                                                    }
-
-                                                    sendFlight = SendFlight(
-                                                        messageId = provisionalMessage.id,
-                                                        text = text,
-                                                        startedAt = provisionalMessage.timestamp,
-                                                        start = inputBounds,
-                                                        end = estimatedEnd,
-                                                        scrollDistance = distanceToExistingBottom + estimatedHeight + itemSpacingPx,
-                                                        startMessageCount = startMessageCount,
-                                                        textWidth = textLayout.size.width.toFloat(),
-                                                        bubbleHeight = estimatedHeight
-                                                    )
+                                                        Icon(
+                                                            Icons.AutoMirrored.Rounded.Send,
+                                                            contentDescription = "Send",
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
                                                     }
                                                 }
                                             } else {
-                                                val hasPerm = ContextCompat.checkSelfPermission(
-                                                    context,
-                                                    Manifest.permission.RECORD_AUDIO
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                                if (hasPerm) {
-                                                    viewModel.startVoiceRecording()
-                                                } else {
-                                                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clickable {
+                                                            val hasPerm = ContextCompat.checkSelfPermission(
+                                                                context,
+                                                                Manifest.permission.RECORD_AUDIO
+                                                            ) == PackageManager.PERMISSION_GRANTED
+                                                            if (hasPerm) {
+                                                                viewModel.startVoiceRecording()
+                                                            } else {
+                                                                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            }
+                                                        }
+                                                        .testTag("voice_record_button"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Mic,
+                                                        contentDescription = "Record voice message",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 }
                                             }
-                                        },
-                                        enabled = !uiState.isSending,
-                                        colors = IconButtonDefaults.iconButtonColors(
-                                            containerColor = if (uiState.inputText.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.outlineVariant,
-                                            contentColor = if (uiState.inputText.isNotBlank()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        modifier = Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .padding(end = 4.dp)
-                                            .testTag(
-                                                if (uiState.inputText.isNotBlank()) "send_message_button" else "voice_record_button"
-                                            )
-                                    ) {
-                                        if (uiState.isSending) {
-                                            ExpressiveContainedLoadingIndicator(Modifier.size(26.dp),
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer, size = 17.dp)
-                                        } else if (uiState.inputText.isNotBlank()) {
-                                            Icon(Icons.Default.ArrowUpward, contentDescription = "Send")
-                                        } else {
-                                            Icon(Icons.Default.Mic, contentDescription = "Record voice message")
                                         }
                                     }
                                 }
@@ -907,124 +957,7 @@ fun ChatScreen(
                     }
                 }
             }
-        val flight = sendFlight
-        LaunchedEffect(flight?.startedAt) {
-            val startedAt = flight?.startedAt ?: return@LaunchedEffect
-            sendFlightProgress.snapTo(0f)
-            // The provisional row's estimated scroll distance was captured at
-            // tap time, so the bubble and list can start moving on this frame.
-            val scrollDistance = flight.scrollDistance.coerceAtLeast(0f)
-            // A single eased progress drives both the bubble and the list so they
-            // decelerate together into the final resting position.
-            val flightMotion = tween<Float>(durationMillis = ExpressiveMotion.DurationLong1, easing = ExpressiveMotion.EmphasizedEasing)
-            coroutineScope {
-                val scrollMotion = launch {
-                    if (scrollDistance > 1f) {
-                        var appliedScroll = 0f
-                        snapshotFlow { sendFlightProgress.value.coerceIn(0f, 1f) }
-                            .onEach { progress ->
-                                // Give the list a quick initial lift, then let it
-                                // coast into the bottom anchor as the bubble lands.
-                                val remainingProgress = 1f - progress
-                                val scrollProgress = 1f -
-                                    (remainingProgress * remainingProgress * remainingProgress)
-                                val requestedScroll = scrollProgress * scrollDistance
-                                val remainingScroll = requestedScroll - appliedScroll
-                                if (kotlin.math.abs(remainingScroll) > 0.1f) {
-                                    // In reverseLayout=true, scrolling towards the newly inserted
-                                    // item 0 requires a negative scroll delta.
-                                    appliedScroll += abs(listState.scrollBy(-remainingScroll))
-                                }
-                            }
-                            .first { it >= 1f }
-                    }
-                }
-                val bubbleMotion = launch {
-                    if (motionEnabled) {
-                        sendFlightProgress.animateTo(1f, flightMotion)
-                    } else {
-                        sendFlightProgress.snapTo(1f)
-                    }
-                }
-                bubbleMotion.join()
-                scrollMotion.join()
             }
-            // Wait for the real row to finish layout only after the visible
-            // send motion, before swapping the overlay proxy for that row.
-            val messageInserted = withTimeoutOrNull(800L) {
-                snapshotFlow { totalMessageCount }
-                    .first { it > flight.startMessageCount }
-                true
-            } == true
-            if (messageInserted) withFrameNanos { }
-            // Allow the list's final layout to settle before swapping the proxy
-            // for the real message bubble.
-            withFrameNanos { }
-            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-            // Keep the idle progress at the source. Otherwise the next flight's
-            // first composed frame can draw its proxy at the previous endpoint.
-            sendFlightProgress.snapTo(0f)
-            sendFlight = null
-        }
-        if (flight != null) {
-            val rawProgress = sendFlightProgress.value
-            val progress = rawProgress.coerceIn(0f, 1f)
-            val start = flight.start
-            val end = flight.end ?: start
-            val width = start.width + (end.width - start.width) * progress
-            val height = start.height + (end.height - start.height) * progress
-            val textWidth = flight.textWidth.coerceAtLeast(1f)
-            val targetTextWidth = (end.width - with(density) { 24.dp.toPx() }).coerceAtLeast(1f)
-            // The source is the typed text's measured width, not the full-width
-            // composer. Limit correction to a subtle squeeze if bubble measurement
-            // differs from the measured message layout.
-            val targetTextScale = (targetTextWidth / textWidth).coerceIn(0.92f, 1f)
-            val textScale = 1f + (targetTextScale - 1f) * progress
-            // Stop translation at the destination. Use the spring's overshoot as
-            // an impact impulse instead of letting the bubble drift past and return.
-            val x = start.left + (end.left - start.left) * progress
-            val y = start.top + (end.top - start.top) * progress
-            val midFlightStretch = 1f + 0.054f * kotlin.math.sin(progress * Math.PI).toFloat()
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = if (progress < 0.16f) PillShape else ExpressiveOutgoingBubbleShape,
-                modifier = Modifier
-                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .width(with(density) { width.toDp() })
-                    .height(with(density) { height.toDp() })
-                    .graphicsLayer {
-                        scaleX = 1f / kotlin.math.sqrt(midFlightStretch)
-                        scaleY = midFlightStretch
-                        transformOrigin = TransformOrigin(1f, 1f)
-                    }
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    Text(
-                        flight.text,
-                        maxLines = Int.MAX_VALUE,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 12.dp, top = 8.dp)
-                            .width(with(density) { textWidth.toDp() })
-                            .graphicsLayer {
-                                scaleX = textScale
-                                transformOrigin = TransformOrigin(0f, 0f)
-                            }
-                    )
-                    if (progress < 0.18f) {
-                        Icon(
-                            Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
     }
 
     // Safety Numbers Verification ModalBottomSheet (Official M3)
@@ -1069,22 +1002,44 @@ fun ChatScreen(
 fun M3MessageItem(
     modifier: Modifier = Modifier,
     message: MessageEntity,
+    shouldBounce: Boolean = false,
     animateEmphasis: Boolean = false,
     voiceOfUserEnabled: Boolean = true,
     onEmphasisAnimationComplete: (String) -> Unit = {},
     isOutgoing: Boolean,
+    isGroupFirst: Boolean = true,
+    isGroupLast: Boolean = true,
+    showSeenStatus: Boolean = false,
     showSenderBadge: Boolean = false,
-    senderLabel: String? = message.senderName,
+    senderLabel: String? = null,
     senderAvatarPath: String? = null,
     onReply: () -> Unit,
     onDelete: () -> Unit,
     onPlayAudio: () -> Unit,
     isPlayingAudio: Boolean,
     audioProgress: Float,
-    onViewMedia: () -> Unit,
-    hideOutgoingBubble: Boolean = false,
-    onBounds: ((Rect) -> Unit)? = null
+    onViewMedia: () -> Unit
 ) {
+    val motionEnabled = LocalExpressiveMotionEnabled.current
+    val bubbleScale = remember(message.id) { Animatable(if (shouldBounce && motionEnabled) 0.78f else 1f) }
+    LaunchedEffect(message.id) {
+        if (bubbleScale.value < 1f) {
+            bubbleScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val bubbleTransform = Modifier.graphicsLayer {
+        scaleX = bubbleScale.value
+        scaleY = bubbleScale.value
+        transformOrigin = if (isOutgoing) TransformOrigin(1f, 1f) else TransformOrigin(0f, 1f)
+    }
+
     var showDeleteConfirmation by remember(message.id) { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val offsetX = remember { Animatable(0f) }
@@ -1128,80 +1083,253 @@ fun M3MessageItem(
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp))
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer { alpha = if (hideOutgoingBubble) 0f else 1f },
-        horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
-    ) {
-        if (showSenderBadge && !senderLabel.isNullOrBlank()) {
-            Row(
-                modifier = Modifier.padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ExpressiveAvatar(senderLabel, senderAvatarPath, size = 24.dp)
-                Text(senderLabel, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    val dragProgress = (offsetX.value / 100f).coerceIn(0f, 1f)
+    val isReplyTriggered = offsetX.value > 100f
+    val density = LocalDensity.current
+    val minIconOffsetPx = with(density) { -44.dp.toPx() }
+    val maxIconOffsetPx = with(density) { 16.dp.toPx() }
+
+    val isSystemEvent = message.mediaType == "call" || message.plaintextBody.startsWith("[Call]")
+
+    if (isSystemEvent) {
+        val callText = message.plaintextBody.removePrefix("[Call]").trim()
+        val isMissed = callText.contains("Missed", ignoreCase = true) || callText.contains("declined", ignoreCase = true)
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AssistChip(
+                onClick = { },
+                label = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = callText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "· $timeFormatted",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f)
+                        )
+                    }
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isMissed) Icons.Rounded.CallEnd else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    labelColor = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                ),
+                border = AssistChipDefaults.assistChipBorder(
+                    enabled = true,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                ),
+                modifier = Modifier.then(messageInteraction)
+            )
         }
-        if (isOutgoing) {
-            // Message bubbles use M3 container roles without added elevation.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = ExpressiveOutgoingBubbleShape,
+    } else {
+        val bubbleShape = getM3ExpressiveBubbleShape(isOutgoing, isGroupFirst, isGroupLast)
+
+        Box(
+            modifier = modifier.fillMaxWidth()
+        ) {
+            if (offsetX.value > 0f) {
+                val scale = 0.4f + (dragProgress * 0.6f)
+                val iconX = (offsetX.value + minIconOffsetPx).coerceAtMost(maxIconOffsetPx)
+
+                Box(
                     modifier = Modifier
-                        .widthIn(max = 310.dp)
-                        .then(if (onBounds != null) Modifier.onGloballyPositioned { onBounds(it.boundsInRoot()) } else Modifier)
-                        .then(messageInteraction)
+                        .align(Alignment.CenterStart)
+                        .graphicsLayer {
+                            translationX = iconX
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = dragProgress.coerceIn(0f, 1f)
+                        }
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isReplyTriggered) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    M3MessageContent(
-                        message = message,
-                        animateEmphasis = animateEmphasis,
-                        voiceOfUserEnabled = voiceOfUserEnabled,
-                        onEmphasisAnimationComplete = onEmphasisAnimationComplete,
-                        isOutgoing = true,
-                        timeFormatted = timeFormatted,
-                        onPlayAudio = onPlayAudio,
-                        isPlayingAudio = isPlayingAudio,
-                        audioProgress = audioProgress,
-                        onViewMedia = onViewMedia,
-                        showSenderName = !showSenderBadge
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Reply",
+                        tint = if (isReplyTriggered) MaterialTheme.colorScheme.onPrimary
+                               else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
-        } else {
-            // Incoming messages use a distinct tonal surface from sent messages.
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                shape = ExpressiveIncomingBubbleShape,
-                modifier = Modifier
-                    .widthIn(max = 310.dp)
-                    .then(messageInteraction)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ExpressiveIncomingBubbleShape)
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
             ) {
-                M3MessageContent(
-                    message = message,
-                    animateEmphasis = animateEmphasis,
-                    voiceOfUserEnabled = voiceOfUserEnabled,
-                    onEmphasisAnimationComplete = onEmphasisAnimationComplete,
-                    isOutgoing = false,
-                    timeFormatted = timeFormatted,
-                    onPlayAudio = onPlayAudio,
-                    isPlayingAudio = isPlayingAudio,
-                    audioProgress = audioProgress,
-                    onViewMedia = onViewMedia,
-                    showSenderName = !showSenderBadge
-                )
+                if (showSenderBadge && !senderLabel.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ExpressiveAvatar(senderLabel, senderAvatarPath, size = 24.dp)
+                        Text(
+                            text = senderLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                // Detached Quoted Reply Block (Header + Quote Row)
+                if (!message.replySnippet.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
+                    ) {
+                        Text(
+                            text = if (isOutgoing) "You replied" else "Replying to ${senderLabel ?: "Friend"}",
+                            style = TextStyle(fontSize = 11.sp, color = Color(0xFF8E8E8E)),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        ) {
+                            if (isOutgoing) {
+                                Surface(
+                                    color = Color(0xFF1C1C1E),
+                                    shape = RoundedCornerShape(18.dp)
+                                ) {
+                                    Text(
+                                        text = message.replySnippet,
+                                        style = TextStyle(fontSize = 13.sp, color = Color(0xFF8E8E8E)),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(24.dp)
+                                        .background(Color(0xFF3A3A3C), shape = RoundedCornerShape(2.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(24.dp)
+                                        .background(Color(0xFF3A3A3C), shape = RoundedCornerShape(2.dp))
+                                )
+                                Surface(
+                                    color = Color(0xFF1C1C1E),
+                                    shape = RoundedCornerShape(18.dp)
+                                ) {
+                                    Text(
+                                        text = message.replySnippet,
+                                        style = TextStyle(fontSize = 13.sp, color = Color(0xFF8E8E8E)),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (isOutgoing) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = bubbleShape,
+                            modifier = Modifier
+                                .widthIn(max = 310.dp)
+                                .defaultMinSize(minHeight = 38.dp)
+                                .then(bubbleTransform)
+                                .then(messageInteraction)
+                        ) {
+                            M3MessageContent(
+                                message = message,
+                                animateEmphasis = animateEmphasis,
+                                voiceOfUserEnabled = voiceOfUserEnabled,
+                                onEmphasisAnimationComplete = onEmphasisAnimationComplete,
+                                isOutgoing = true,
+                                timeFormatted = timeFormatted,
+                                onPlayAudio = onPlayAudio,
+                                isPlayingAudio = isPlayingAudio,
+                                audioProgress = audioProgress,
+                                onViewMedia = onViewMedia,
+                                showSenderName = !showSenderBadge
+                            )
+                        }
+                        if (showSeenStatus) {
+                            val statusText = when (message.status) {
+                                "sending" -> "Sending..."
+                                "read" -> "Seen"
+                                "delivered" -> "Delivered"
+                                "sent" -> "Sent"
+                                else -> "Sent"
+                            }
+                            val isSending = message.status == "sending"
+                            Box(
+                                modifier = Modifier
+                                    .height(18.dp)
+                                    .padding(top = 2.dp, end = 4.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSending) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        shape = bubbleShape,
+                        modifier = Modifier
+                            .widthIn(max = 310.dp)
+                            .defaultMinSize(minHeight = 38.dp)
+                            .then(bubbleTransform)
+                            .then(messageInteraction)
+                    ) {
+                        M3MessageContent(
+                            message = message,
+                            animateEmphasis = animateEmphasis,
+                            voiceOfUserEnabled = voiceOfUserEnabled,
+                            onEmphasisAnimationComplete = onEmphasisAnimationComplete,
+                            isOutgoing = false,
+                            timeFormatted = timeFormatted,
+                            onPlayAudio = onPlayAudio,
+                            isPlayingAudio = isPlayingAudio,
+                            audioProgress = audioProgress,
+                            onViewMedia = onViewMedia,
+                            showSenderName = !showSenderBadge
+                        )
+                    }
+                }
             }
         }
     }
@@ -1224,7 +1352,7 @@ fun M3MessageItem(
 }
 
 @Composable
-private fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
+fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
@@ -1247,7 +1375,7 @@ private fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun M3MessageContent(
+fun M3MessageContent(
     message: MessageEntity,
     animateEmphasis: Boolean,
     voiceOfUserEnabled: Boolean,
@@ -1291,77 +1419,21 @@ private fun M3MessageContent(
             ranges.forEach { range -> addStyle(style, range.start, range.end) }
         }
     }
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    val isMediaOrAudioOrName = (showSenderName && !isOutgoing && !message.senderName.isNullOrBlank()) || message.mediaType?.startsWith("image") == true || message.mediaType?.startsWith("audio") == true
+
+    Column(modifier = if (isMediaOrAudioOrName) Modifier.padding(horizontal = 18.dp, vertical = 12.dp) else Modifier) {
         // Group sender name
         if (showSenderName && !isOutgoing && !message.senderName.isNullOrBlank()) {
             Text(
                 text = message.senderName,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(bottom = 4.dp)
             )
         }
 
-        // Quoted Reply Snippet in M3 OutlinedCard
-        if (!message.replySnippet.isNullOrBlank()) {
-            OutlinedCard(
-                colors = CardDefaults.outlinedCardColors(
-                    containerColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .widthIn(max = 280.dp)
-                    .padding(bottom = 6.dp)
-            ) {
-                Text(
-                    text = message.replySnippet,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(8.dp)
-                )
-            }
-        }
-
-        // Call Blob Card
-        if (message.mediaType == "call" || message.plaintextBody.startsWith("[Call]")) {
-            val callText = message.plaintextBody.removePrefix("[Call]").trim()
-            val isMissed = callText.contains("Missed", ignoreCase = true) || callText.contains("declined", ignoreCase = true)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(vertical = 4.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isMissed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = if (isMissed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isMissed) Icons.Default.CallEnd else Icons.Default.Videocam,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Column {
-                    Text(
-                        text = callText,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isMissed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = timeFormatted,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else if (message.mediaType?.startsWith("image") == true) {
+        if (message.mediaType?.startsWith("image") == true) {
             val localPath = message.localDecryptedPath
             Box(
                 modifier = Modifier
@@ -1430,31 +1502,23 @@ private fun M3MessageContent(
         }
 
         // Text Body (Only for normal text messages)
-        if (message.plaintextBody.isNotBlank() && message.mediaType != "call" && !message.plaintextBody.startsWith("[Call]")) {
-            Text(
-                text = emphasizedText,
-                style = MaterialTheme.typography.bodyLarge
-            )
-        }
-
-        if (message.mediaType != "call" && !message.plaintextBody.startsWith("[Call]")) {
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Time + Status
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier.align(Alignment.End)
+        if (message.plaintextBody.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 38.dp)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = timeFormatted,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+                    text = emphasizedText,
+                    style = TextStyle(
+                        fontSize = 15.sp,
+                        lineHeight = 19.sp,
+                        fontWeight = FontWeight.Normal,
+                        textAlign = TextAlign.Start,
+                        color = LocalContentColor.current
+                    )
                 )
-                if (isOutgoing) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    ExpressiveReceiptIcon(status = message.status)
-                }
             }
         }
     }
@@ -1487,7 +1551,7 @@ fun M3SafetyNumbersSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(56.dp)
@@ -1574,3 +1638,4 @@ fun M3SafetyNumbersSheet(
         )
     }
 }
+
